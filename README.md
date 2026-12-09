@@ -259,6 +259,7 @@ prints and pair your boards again.
 | "Port 21196 is in use" | Another bridge is already running. Close that terminal window and try again. |
 | Nothing appears on the board | Make sure the board tab is open and in front. The bridge draws on the board you are looking at. |
 | The AI says it cannot read your files | File access is off unless you start with `--workspace`, see above. |
+| On a company-managed Claude Code, Claude has no board tools, or `claude mcp list` leaves out `mockflow` | Your organization may have turned off local MCP servers (the Admin Console's "Allow local MCP servers" setting, enforced from Claude Code 2.1.335). The bridge counts as a local server whether you use the HTTP address or `mockflow-bridge stdio`. Ask your administrator to add the bridge to the allowlist, restart Claude Code, then run `claude mcp list` again. Meanwhile you can use another AI or BridgeAI. |
 
 ---
 

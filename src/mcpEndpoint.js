@@ -1380,6 +1380,19 @@ class McpEndpoint {
 		}
 		const shapeErr = this._checkArgs(name, args);
 		if (shapeErr) return this._err(shapeErr);
+		// Content the client would silently empty is refused while the agent can still
+		// retry. The catalog owns the rule (registry.preflight, shared with the hosted and
+		// desktop MCP servers); the built-in wireframe check covers a catalog without it.
+		let wfCheck = null;
+		if (typeof this.registry.preflight === 'function') {
+			try { wfCheck = await this.registry.preflight(name, args); } catch (e) { wfCheck = null; }
+		} else if (name === 'render_wireframe') {
+			wfCheck = await this._checkWireframeDoc(args);
+		}
+		if (wfCheck && wfCheck.error) {
+			this.log('[preflight] refused ' + name + ' before drawing: ' + (wfCheck.log || wfCheck.error.slice(0, 160)));
+			return this._err(wfCheck.error);
+		}
 
 		if (entry.clientServerGenerate) {
 			// The asset is made by a MockFlow generator running in the user's tab,
@@ -1447,7 +1460,115 @@ class McpEndpoint {
 		}
 		return this._ok('Rendered the ' + type + ' onto the board the user has open. '
 			+ 'It is already visible on their screen - do not output or ask the user to open a link.'
-			+ FOLLOWUP_HINT);
+			+ FOLLOWUP_HINT + ((wfCheck && wfCheck.warning) ? '\n\n' + wfCheck.warning : ''));
+	}
+
+	/**
+	 * render_wireframe pre-flight: will this document leave anything on screen?
+	 *
+	 * The frame lays out "sections" in its own iframe (wire-svg flow) AFTER the tab
+	 * has already answered the draw, and that layout silently drops every item
+	 * whose "type" is not a catalog widget key, or that sits outside the
+	 * sections[].rows[].cols[].items[] shape. A document made only of such items
+	 * becomes an empty frame on the board while the agent is told "Rendered" -
+	 * typically an agent that guessed keys instead of reading the step-1 catalog.
+	 * Refusing here turns that into a retry the agent can act on.
+	 *
+	 * Mirrors flow's own walk (items, {inline:[...]} groups, a stack's nested
+	 * items, aside). Unknown keys are checked only when the live catalog could be
+	 * read; without it, only an empty structure is refused.
+	 *
+	 * Returns null, { warning } (draw, but tell the agent what was dropped), or
+	 * { error, log } (draw nothing).
+	 */
+	async _checkWireframeDoc(args) {
+		if (!args || typeof args !== 'object') return null;
+		const arr = function(v) { return Array.isArray(v) ? v : []; };
+		const types = [];
+		let nodesDoc = false;
+		if (arr(args.nodes).length) {
+			nodesDoc = true;
+			arr(args.nodes).forEach(function(n) { if (n && typeof n.type === 'string' && n.type) types.push(n.type); });
+		} else {
+			const walk = function(items, depth) {
+				if (depth > 6) return;
+				arr(items).forEach(function(it) {
+					if (!it || typeof it !== 'object') return;
+					if (Array.isArray(it.inline)) { walk(it.inline, depth + 1); return; }
+					if (typeof it.type === 'string' && it.type) types.push(it.type);
+					if (Array.isArray(it.items)) walk(it.items, depth + 1);
+				});
+			};
+			arr(args.sections).forEach(function(sec) {
+				arr(sec && sec.rows).forEach(function(row) {
+					arr(row && row.cols).forEach(function(col) { walk(col && col.items, 0); });
+				});
+			});
+			if (args.aside && typeof args.aside.type === 'string') types.push(args.aside.type);
+		}
+
+		if (!types.length) {
+			return {
+				log: 'no widgets in the expected shape (keys: ' + Object.keys(args).join(', ') + ')',
+				error: 'Nothing was drawn: this render_wireframe document holds no widgets MockFlow can lay out, so it '
+					+ 'would have produced an EMPTY frame. ' + (nodesDoc
+						? 'Every node needs a "type" (a widget key from the catalog). '
+						: 'A new screen is "sections": [ { "rows": [ { "cols": [ { "span": 12, "items": [ { "type": "<widget key>", "props": {...} } ] } ] } ] } ] '
+							+ '- widgets go in "items" (side by side in { "inline": [...] }), not "children", "widgets" or "content". ')
+					+ 'Call render_wireframe again with the complete document in that shape.'
+			};
+		}
+
+		const keys = await this._wireframeWidgetKeys();
+		if (!keys) return null;
+		const unknown = [];
+		let known = 0;
+		types.forEach(function(t) {
+			if (keys[t]) known++;
+			else if (unknown.indexOf(t) === -1) unknown.push(t);
+		});
+		if (!unknown.length) return null;
+		const list = unknown.slice(0, 12).map(function(t) { return '"' + t + '"'; }).join(', ') + (unknown.length > 12 ? ', ...' : '');
+		if (!known) {
+			return {
+				log: 'every widget type is unknown: ' + unknown.join(', '),
+				error: 'Nothing was drawn: none of these widget types exist in the wireframe catalog (' + list + '), so '
+					+ 'MockFlow would drop every one of them and leave an EMPTY frame. Call render_wireframe with NO sections and NO '
+					+ 'nodes to get the catalog, then send the screen again using ONLY its widget keys and props.'
+			};
+		}
+		this.log('[wireframe] ' + unknown.length + ' unknown widget type(s) will be dropped: ' + unknown.join(', '));
+		return {
+			warning: 'Note: these widget types are not in the wireframe catalog and were dropped from the screen: ' + list
+				+ '. If they carried important content, call render_wireframe once more with the complete document using catalog keys.'
+		};
+	}
+
+	/**
+	 * The wireframe widget keys, read from the same step-1 catalog reply the agent
+	 * gets (each widget is a line "  <key> (<size>)..."). Cached for an hour; null
+	 * when the catalog cannot be read or does not parse, so a format change or an
+	 * offline catalog only disables the unknown-key check, never a draw.
+	 */
+	async _wireframeWidgetKeys() {
+		const HOUR = 3600000;
+		if (this._wfKeys && Date.now() - this._wfKeys.at < HOUR) return this._wfKeys.keys;
+		let text = '';
+		try {
+			if (typeof this.registry.directReply === 'function') text = await this.registry.directReply('render_wireframe', {});
+		} catch (e) { text = ''; }
+		const keys = {};
+		let count = 0;
+		String(text || '').replace(/^ {2}([A-Za-z][\w-]*) \(\d/gm, function(m, k) {
+			if (!keys[k]) { keys[k] = true; count++; }
+			return m;
+		});
+		// A real catalog has dozens of widgets; a handful means an error text or a new format.
+		const parsed = count >= 15 ? keys : null;
+		// A failed read is retried in a minute rather than an hour.
+		this._wfKeys = { keys: parsed, at: parsed ? Date.now() : Date.now() - HOUR + 60000 };
+		if (!parsed) this.log('[wireframe] widget catalog unavailable (' + count + ' key(s) parsed) - unknown-type check skipped');
+		return parsed;
 	}
 
 	/**

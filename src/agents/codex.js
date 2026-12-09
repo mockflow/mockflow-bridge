@@ -129,10 +129,10 @@ module.exports = {
 	// The CLI version the `-c` config keys and the event envelope below were
 	// confirmed against (see the file header). agents/health.js warns at startup
 	// when the installed codex is newer. Bump after re-running test/fake-*.js.
-	testedVersion: '0.153.4',
+	testedVersion: '0.171.0',
 
 	// Flags a turn depends on, checked against `codex exec --help` at startup
-	// (agents/health.js). Needles verified present in 0.145.0 and 0.153.4 - not guessed.
+	// (agents/health.js). Needles verified present in 0.145.0, 0.153.4 and 0.171.0 - not guessed.
 	capabilityProbe: {
 		bin: BIN,
 		help: ['exec', '--help'],

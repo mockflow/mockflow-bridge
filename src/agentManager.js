@@ -2651,11 +2651,19 @@ class AgentManager {
 			// This batch's image answer dies with it (see the chat path).
 			hub.setImageChoice(tab.projectid, undefined);
 
-			const drawnEffective = Math.max(drawnItems, hubDrawn);
+			// The board's count is the truth whenever the plan was tracked: the agent's own
+			// count reads every call that came back ok, and a two-step tool's catalog reply
+			// comes back ok without drawing anything - which let a batch whose real renders
+			// were all refused report itself complete. The agent count is only the fallback
+			// for a board that never tracked the plan.
+			const drawnEffective = hubPlan ? hubDrawn : drawnItems;
 			const startedEffective = Math.max(startedSteps, hubDrawn, mcpServedBatch > 0 ? 1 : 0);
 			if (hubDrawn > drawnItems) {
 				self.log('[plan] the board counted ' + hubDrawn + ' landed item(s) while the agent output showed '
 					+ drawnItems + ' - the output format was not fully readable; judging by the board.');
+			} else if (hubPlan && hubDrawn < drawnItems) {
+				self.log('[plan] the agent output showed ' + drawnItems + ' successful render call(s) but only '
+					+ hubDrawn + ' item(s) landed on the board - judging by the board.');
 			}
 
 			var ok = true;
@@ -3043,6 +3051,12 @@ class AgentManager {
 			} else if (ev.type === 'tool-start') {
 				if (pendingDeliveryRead && ev.name === deliveryTool) {
 					pendingDeliveryRead = false;
+					if (ev.id) skipIds[ev.id] = true;
+					return;
+				}
+				// Only render calls are steps: a tool lookup (ToolSearch) or a file read is
+				// not an item, and counting it took the first item's timeline row and its name.
+				if (!/render_/i.test(String(ev.name || ''))) {
 					if (ev.id) skipIds[ev.id] = true;
 					return;
 				}

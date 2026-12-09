@@ -67,6 +67,9 @@ class BoardHub {
 		this.captures = new Map();  // projectid -> {turnId, send} (component-AI fill-in-place)
 		this.convertContext = new Map(); // projectid -> fromconvert eid (Convert AI turns)
 		this.plans = new Map();     // projectid -> {boardTitle, remaining, expires} (plan_board batches)
+		// projectid -> {done, total} of a plan whose last item landed: the plan itself is
+		// gone by then (its arrangement ran), but the batch verdict still reads its count.
+		this.finishedPlans = new Map();
 		this.pendingPicks = new Map(); // projectid -> {promise, decided, boardTitle, items} (plan selection)
 		this.imageChoices = new Map(); // projectid -> true|false (this turn's "generate images" answer)
 		// projectid -> { tool, args } captured by a capture-only tool during a pre-pass
@@ -798,6 +801,7 @@ class BoardHub {
 		return this.runOnBoard(projectid, { t: 'snapshot' }, config.READ_TIMEOUT_MS)
 			.catch(function() {})  // an old tab without snapshot support still batches from its last layout
 			.then(function() {
+				self.finishedPlans.delete(key);
 				self.plans.set(key, {
 					boardTitle: boardTitle,
 					remaining: itemCount,
@@ -1047,7 +1051,7 @@ class BoardHub {
 	 */
 	planDone(projectid) {
 		const plan = projectid ? this.plans.get(projectid) : null;
-		if (!plan) return null;
+		if (!plan) return projectid ? (this.finishedPlans.get(projectid) || null) : null;
 		return { done: plan.done || 0, total: plan.total || 0 };
 	}
 
@@ -1057,7 +1061,7 @@ class BoardHub {
 		if (!key) {
 			try { key = this._targetTab(null).tab.projectid || null; } catch (e) { key = null; }
 		}
-		if (key) this.plans.delete(key);
+		if (key) { this.plans.delete(key); this.finishedPlans.delete(key); }
 	}
 
 	/**
@@ -1181,6 +1185,7 @@ class BoardHub {
 		}
 		if (plan.remaining > 0) return Promise.resolve(null);
 		this.plans.delete(key);
+		this.finishedPlans.set(key, { done: plan.done, total: plan.total });
 		return this.runOnBoard(key, { t: 'layout', boardTitle: plan.boardTitle })
 			.then(function(count) { return { arranged: true, boardTitle: plan.boardTitle, count: count }; })
 			.catch(function() { return null; });  // layout failure never fails the draw that triggered it
