@@ -260,6 +260,7 @@ prints and pair your boards again.
 | Nothing appears on the board | Make sure the board tab is open and in front. The bridge draws on the board you are looking at. |
 | The AI says it cannot read your files | File access is off unless you start with `--workspace`, see above. |
 | On a company-managed Claude Code, Claude has no board tools, or `claude mcp list` leaves out `mockflow` | Your organization may have turned off local MCP servers (the Admin Console's "Allow local MCP servers" setting, enforced from Claude Code 2.1.335). The bridge counts as a local server whether you use the HTTP address or `mockflow-bridge stdio`. Ask your administrator to add the bridge to the allowlist, restart Claude Code, then run `claude mcp list` again. Meanwhile you can use another AI or BridgeAI. |
+| Behind a company proxy, Claude Code turns fail | From version 2.1.352, Claude Code sends some requests to addresses under `/v1/messages/`, and more users get this from January 5, 2027 or later. A proxy that allows only the exact path `/v1/messages` blocks them. Ask your IT team to allow everything that starts with `/v1/messages`. |
 
 ---
 
