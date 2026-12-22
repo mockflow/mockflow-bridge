@@ -112,7 +112,7 @@ class CodeSessionManager {
 
 		const s = {
 			sid: sid, projectid: tab.projectid, proc: proc, send: send, cwd: cwd,
-			buf: '', busy: false, allowEdits: false, allowAlways: new Set(),
+			buf: '', stderrTail: '', busy: false, allowEdits: false, allowAlways: new Set(),
 			pending: new Map(), openText: [], textSeq: 0, orphanTimer: null, interrupting: false,
 			info: {
 				workspaceName: this.agents._workspaceEnabled(tab) ? path.basename(cwd) : null,
@@ -133,7 +133,13 @@ class CodeSessionManager {
 				if (line.trim()) self._onLine(s, line);
 			}
 		});
-		proc.stderr.on('data', function(d) { self.log('[code session] ' + String(d).trim().slice(0, 300)); });
+		proc.stderr.on('data', function(d) {
+			s.stderrTail = (s.stderrTail + d).slice(-2000);
+			self.log('[code session] ' + String(d).trim().slice(0, 300));
+		});
+		// A CLI that refuses to start can be gone before a prompt is written. That
+		// EPIPE arrives as an event, not a throw, and unhandled it ends the bridge.
+		proc.stdin.on('error', function(e) { self.log('[code session] write failed: ' + (e && e.message)); });
 		proc.on('error', function() { self._ended(s, null); });
 		proc.on('close', function(code) { self._ended(s, code); });
 		this._write(s, { type: 'control_request', request_id: 'init', request: { subtype: 'initialize', hooks: null } });
@@ -243,6 +249,13 @@ class CodeSessionManager {
 		s.done = true;
 		clearTimeout(s.orphanTimer);
 		if (this.sessions.get(s.sid) === s) this.sessions.delete(s.sid);
+		// Never got as far as a session: say so if a login policy is the reason,
+		// otherwise the board only learns that it stopped.
+		const adapter = this.agents.agent;
+		if (code && !s.info.claudeSessionId && adapter && adapter.startRefusalHint) {
+			const refusal = adapter.startRefusalHint(s.stderrTail);
+			if (refusal) this._event(s, { k: 'error', message: refusal });
+		}
 		this._event(s, { k: 'exit', code: code });
 	}
 

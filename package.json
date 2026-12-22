@@ -23,7 +23,8 @@
 		"canary": "node test/agent-canary.js",
 		"spawnpath": "node test/spawn-path.js",
 		"verdicts": "node test/turn-verdicts.js",
-		"test": "npm run check && npm run canary && npm run spawnpath && npm run verdicts"
+		"refusal": "node test/login-refusal.js",
+		"test": "npm run check && npm run canary && npm run spawnpath && npm run verdicts && npm run refusal"
 	},
 	"engines": {
 		"node": ">=18"

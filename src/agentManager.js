@@ -216,6 +216,16 @@ function lastErrorLine(stderrTail, max) {
 	return line.slice(0, max || 200);
 }
 
+/**
+ * What to tell the user when the CLI refused to start over a login policy, or
+ * null for every other exit. Only asked of a process that never opened a session:
+ * once one has, its stderr is about something else.
+ */
+function startRefusal(agent, stats) {
+	if (!agent || !agent.startRefusalHint || stats.sessionSeen) return null;
+	try { return agent.startRefusalHint(stats.stderrTail) || null; } catch (e) { return null; }
+}
+
 /** Stop an agent process. On Windows the process is a cmd.exe wrapper, so a
  *  plain kill would orphan the real agent - use taskkill on the whole tree. */
 function killProcTree(proc) {
@@ -1604,7 +1614,7 @@ class AgentManager {
 		proc.on('close', function(code) {
 			if (code !== 0 && !replyText) {
 				self.log('Agent exited ' + code + ': ' + streamStats.stderrTail);
-				finish(false, 'The local agent exited unexpectedly'
+				finish(false, startRefusal(self.agent, streamStats) || 'The local agent exited unexpectedly'
 					+ (lastErrorLine(streamStats.stderrTail) ? ' (' + lastErrorLine(streamStats.stderrTail) + ')' : '') + '.');
 			} else {
 				finish(true, null);
@@ -2025,7 +2035,7 @@ class AgentManager {
 				const mcpServed = mcpDelta();
 				if (code !== 0 && !toolCalled && mcpServed === 0) {
 					self.log('Component AI exited ' + code + ': ' + streamStats.stderrTail);
-					finish(false, 'The local agent exited unexpectedly'
+					finish(false, startRefusal(self.agent, streamStats) || 'The local agent exited unexpectedly'
 						+ (lastErrorLine(streamStats.stderrTail) ? ' (' + lastErrorLine(streamStats.stderrTail) + ')' : '') + '.', true);
 				} else if (code === 0 && !isFill && mcpServed === 0) {
 					// Draw-new turns (convert, create-similar, prompt box) have no armed
@@ -2482,7 +2492,7 @@ class AgentManager {
 				return done(false, opts.nothingError);
 			}
 			if (code === 0) return done(true, null);
-			done(false, opts.stoppedError
+			done(false, startRefusal(self.agent, streamStats) || opts.stoppedError
 				+ (lastErrorLine(streamStats.stderrTail, 160) ? ' (' + lastErrorLine(streamStats.stderrTail, 160) + ')' : '') + '.');
 		});
 		});
@@ -3132,7 +3142,10 @@ class AgentManager {
 			// confirmed item exists.
 			if (code === 0 && stepCounter > 0) return finish('finished', true, true, null);
 			if (code === 0) return finish('finished without drawing anything the bridge could read', false, true, null);
-			finish('exited ' + code, false, false, lastErrorLine(streamStats.stderrTail, 160) || null);
+			// The batch wraps this in "(...)." so the hint's own full stop goes.
+			const refusal = startRefusal(self.agent, streamStats);
+			finish('exited ' + code, false, false, refusal ? refusal.replace(/\.$/, '')
+				: lastErrorLine(streamStats.stderrTail, 160) || null);
 		});
 	}
 

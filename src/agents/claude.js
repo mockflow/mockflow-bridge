@@ -11,6 +11,7 @@
  */
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const config = require('../config');
 const { spawnCli, spawnCliSync } = require('./spawnPortable');
@@ -53,6 +54,27 @@ function mcpConfigPath(projectid) {
 }
 
 let _available = null;
+
+/**
+ * How this user's Claude Code authenticates to a custom gateway: 'token', 'key',
+ * or null when there is no gateway or no credential for one (then "not logged in"
+ * means what it says). Reads what the CLI itself reads: the environment the turn
+ * inherits, with the user's settings.json `env` applied over it. Settings in other
+ * places are not looked for; missing them only keeps the ordinary message.
+ */
+function gatewayCredential() {
+	let settings = {};
+	try {
+		const dir = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+		settings = JSON.parse(fs.readFileSync(path.join(dir, 'settings.json'), 'utf8')) || {};
+	} catch (e) {}
+	const env = Object.assign({}, process.env, settings.env);
+	let host = '';
+	try { host = new URL(env.ANTHROPIC_BASE_URL).hostname; } catch (e) { return null; }
+	if (!host || /(^|\.)anthropic\.com$/i.test(host)) return null;
+	if (env.ANTHROPIC_API_KEY || settings.apiKeyHelper) return 'key';
+	return env.ANTHROPIC_AUTH_TOKEN ? 'token' : null;
+}
 
 module.exports = {
 	id: 'claude',
@@ -132,14 +154,68 @@ module.exports = {
 	 * Gated on a short reply so a genuine drawing answer that happens to mention
 	 * a "/login" screen is never mistaken for the failure. Returns the message to
 	 * show, or null when the text is a normal reply.
+	 *
+	 * A custom gateway that rejects the request (401/403) produces the very same
+	 * "Not logged in" line, and there signing in does not help: since 2.1.353 a
+	 * saved login key is no longer sent to it. Only the configuration tells the two
+	 * apart - see gatewayCredential.
 	 */
 	authFailureHint(text) {
 		const t = String(text || '').trim();
 		if (!t || t.length > 200) return null;
+		if (/please run\s*\/login|\bnot logged in\b|\binvalid api key\b|^failed to authenticate\b.*\b40[13]\b/i.test(t)) {
+			const credential = gatewayCredential();
+			if (credential) {
+				return 'Your AI gateway (ANTHROPIC_BASE_URL) rejected Claude Code\'s credentials. '
+					+ (credential === 'token'
+						? 'If it needs an API key, set ANTHROPIC_API_KEY as well as ANTHROPIC_AUTH_TOKEN, '
+						: 'Check the API key it was given, ')
+					+ 'then start the bridge again from a terminal that has the new settings.';
+			}
+		}
 		if (/please run\s*\/login/i.test(t) || /\bnot logged in\b/i.test(t)
 			|| /\binvalid api key\b/i.test(t)) {
 			return 'Claude Code is not signed in. Open a terminal, run `claude`, sign in once, '
 				+ 'then start the bridge again with `mockflow-bridge`.';
+		}
+		return null;
+	},
+
+	/**
+	 * The other sign-in failure: a company's managed settings pin Claude Code to
+	 * its organization (forceLoginOrgUUID), and this login is not allowed. Here the
+	 * CLI does NOT answer the turn - it exits 1 before any session starts, stdout
+	 * empty, with a several-line explanation on stderr whose last line is often
+	 * advice for administrators. So this reads the whole stderr text.
+	 *
+	 * The causes need different fixes, hence the order: a refused API key or token
+	 * is not cured by logging out, and neither is a network failure. Returns null
+	 * for anything unrecognised, which keeps the generic message.
+	 */
+	startRefusalHint(stderrText) {
+		const t = String(stderrText || '').replace(/\x1b\[[0-9;]*m/g, '').replace(/\s+/g, ' ');
+		if (!/forceLogin(OrgUUID|Method)|this machine('s managed settings)? requires?\b|managed (policy )?settings/i.test(t)) return null;
+
+		if (/no organizations are permitted|unable to read managed policy settings/i.test(t)) {
+			return 'Claude Code could not start because of your company\'s managed settings on this machine. '
+				+ 'Ask your administrator to check the Claude Code login policy.';
+		}
+		const cred = /API key from ([A-Z][A-Z0-9_]+)/.exec(t)
+			|| /([A-Z][A-Z0-9_]+) environment variable provides a token/.exec(t);
+		if (cred) {
+			return 'Your company\'s settings do not allow the Claude Code credential in ' + cred[1] + '. '
+				+ 'Remove that variable, run `claude auth login` with your work account, '
+				+ 'then start the bridge again from a new terminal.';
+		}
+		if (/unable to verify organization/i.test(t)) {
+			return 'Claude Code could not confirm that your login belongs to your company\'s organization. '
+				+ 'Check your network connection and try again. If it keeps failing, open a terminal and '
+				+ 'run `claude auth login` with your work account.';
+		}
+		if (/login belongs to (a different )?organization|claude auth logout/i.test(t)) {
+			return 'Claude Code is signed in to an organization your company does not allow on this machine. '
+				+ 'Open a terminal, run `claude auth logout`, then `claude auth login` with your work account, '
+				+ 'and try again.';
 		}
 		return null;
 	},

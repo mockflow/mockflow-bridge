@@ -39,6 +39,9 @@
  *                    with a "sign in first" line instead of failing it can
  *                    recognise that text here; the orchestrator then surfaces the
  *                    returned message as the turn's error rather than as a reply.
+ *   startRefusalHint(stderrText) -> string|null   Optional. The CLI exited with
+ *                    an error before any session began: recognise a login refused
+ *                    by policy in its stderr and return what the user should do.
  *
  * Capabilities are how the orchestrator adapts: it must never branch on `id`.
  * An agent that cannot restrict tools, resume a session or stream partial text
