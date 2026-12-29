@@ -237,6 +237,26 @@ function killProcTree(proc) {
 	}
 }
 
+/**
+ * The scratch folder, guaranteed to be a real folder only this user can write to.
+ * If something else is sitting at the fixed path (a link, a file, another user's
+ * folder) it is left alone and a fresh private folder is used instead.
+ */
+function privateScratchDir() {
+	const dir = config.SCRATCH_DIR;
+	fs.mkdirSync(config.HOME_DIR, { recursive: true });
+	try { fs.mkdirSync(dir, { mode: 0o700 }); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+	const st = fs.lstatSync(dir); // lstat: a symlink must not pass as a folder
+	const mine = typeof process.getuid !== 'function' || st.uid === process.getuid();
+	if (!st.isDirectory() || !mine) return fs.mkdtempSync(dir + '-');
+	if (process.platform !== 'win32' && (st.mode & 0o077)) {
+		// Others may have been able to write here, so its contents are not trusted.
+		if (st.mode & 0o022) return fs.mkdtempSync(dir + '-');
+		fs.chmodSync(dir, 0o700);
+	}
+	return dir;
+}
+
 class AgentManager {
 	constructor(opts) {
 		this.log = (opts && opts.log) || function() {};
@@ -345,8 +365,7 @@ class AgentManager {
 		// The empty scratch dir a turn runs in when files are off: no --workspace was
 		// given, OR the connected user's plan does not include file reading (see
 		// _effectiveWorkspace). Always available so a basic-plan turn has somewhere to run.
-		var scratch = path.join(os.tmpdir(), 'mockflow-bridge-scratch');
-		try { fs.mkdirSync(scratch, { recursive: true }); } catch (e) {}
+		var scratch = privateScratchDir();
 		this.scratchDir = scratch;
 
 		var explicit = cliWorkspace || process.env.MFBRIDGE_WORKSPACE || null;

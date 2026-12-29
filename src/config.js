@@ -76,6 +76,10 @@ module.exports = {
 	AGENT_FILE: path.join(HOME_DIR, 'bridge-agent'),
 	// Session-scoped chat attachments, one folder per board (agentManager.js).
 	ATTACHMENTS_DIR: path.join(HOME_DIR, 'attachments'),
+	// Empty folder a turn runs in when it may not read files. It must stay private
+	// to this user: agents run hooks from settings files found in their cwd, so a
+	// shared location like /tmp lets another local user plant commands.
+	SCRATCH_DIR: path.join(HOME_DIR, 'scratch'),
 	CATALOG_CACHE_FILE: path.join(HOME_DIR, 'bridge-catalog-cache.js'),
 	// Last-known latest version on npm, written by a background check (updateCheck.js)
 	// so the "you are behind" notice is instant and offline-safe on the next start.

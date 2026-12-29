@@ -1,6 +1,6 @@
 {
 	"name": "@mockflow/mockflow-bridge",
-	"version": "0.5.6",
+	"version": "0.5.7",
 	"publishConfig": {
 		"access": "public"
 	},
@@ -24,7 +24,8 @@
 		"spawnpath": "node test/spawn-path.js",
 		"verdicts": "node test/turn-verdicts.js",
 		"refusal": "node test/login-refusal.js",
-		"test": "npm run check && npm run canary && npm run spawnpath && npm run verdicts && npm run refusal"
+		"scratch": "node test/scratch-dir.js",
+		"test": "npm run check && npm run canary && npm run spawnpath && npm run verdicts && npm run refusal && npm run scratch"
 	},
 	"engines": {
 		"node": ">=18"
