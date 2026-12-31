@@ -25,8 +25,9 @@ just needs an API key. Either way:
 - **It uses your AI, not ours.** The thinking happens through your own AI, so it
   does not spend your MockFlow AI credits.
 - **Your files stay with you.** If you point it at a folder, the AI can read
-  your documents to build boards from them. Those files are never uploaded.
-  Only the finished drawing is saved to your board.
+  your documents to build boards from them. Only the
+  finished drawing is saved to your board. The one exception is a Claude Code
+  Session, which shows the parts of files it reads to everyone on that board.
 
 ---
 
@@ -189,8 +190,18 @@ Replace the path with the folder you want it to read. Now you can ask:
 - "Read this folder and draw the project structure as a mindmap"
 - "Turn the meeting notes in this folder into a summary board"
 
-Your files are read on your computer and are never uploaded to MockFlow. Only
-the drawing that appears on your board is saved.
+Your files are read on your computer. Only the drawing that appears on your board
+is saved.
+
+A Claude Code Session on a board is different: it is shared, so its answers and
+the parts of files it reads are sent through MockFlow to the people on that
+board. It asks you before every change and every command, and it does not open
+common secret files such as `.env` and private keys.
+
+If the folder has its own Claude Code setup (a `.claude` folder, for example),
+the bridge asks once whether you trust it, because that setup can run commands on
+your computer. If you say no, the folder can still be read, but its settings,
+skills and commands are not used. `mockflow-bridge reset` forgets your answers.
 
 ## If you set up more than one AI
 

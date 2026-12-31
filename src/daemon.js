@@ -55,6 +55,11 @@ async function start(opts) {
 		registry: loaded.registry,
 		agent: picked.agent
 	});
+	// Any installed agent counts, because it can be switched while running. A
+	// bridge that restarted itself must not wait for an answer.
+	if (agents.hasWorkspace && picked.choices.some(function(c) { return c.agent.usesFolderSettings; })) {
+		await require('./folderTrust').check(agents.workspace, !!process.stdin.isTTY && !process.env.MFBRIDGE_RESTARTED, log);
+	}
 	hub.onChat = function(tab, frame, sendToTab) {
 		agents.handleChat(tab, frame, sendToTab, hub);
 	};
@@ -216,6 +221,10 @@ async function start(opts) {
 			if (url.length > mcpBase.length) {
 				try { boardId = decodeURIComponent(url.slice(mcpBase.length + 1)) || null; } catch (e) { boardId = null; }
 			}
+			// Set only by a Claude Code Session's own config (agents/claude.js)
+			var sid = '';
+			try { sid = new URL(req.url, 'http://localhost').searchParams.get('session') || ''; } catch (e) {}
+			const ctx = { boardId: boardId, session: sid ? codeSessions.creditsFor(boardId, sid) : null };
 			var body = '';
 			req.on('data', function(c) {
 				body += c;
@@ -235,7 +244,7 @@ async function start(opts) {
 				// leaves the agent with no MockFlow tools at all.
 				const isNotification = !rpc || rpc.id === undefined || rpc.id === null;
 				try {
-					const result = await mcp.handle(rpc && rpc.method, (rpc && rpc.params) || {}, { boardId: boardId });
+					const result = await mcp.handle(rpc && rpc.method, (rpc && rpc.params) || {}, ctx);
 					if (isNotification) {
 						res.writeHead(202);
 						return res.end();
@@ -348,7 +357,8 @@ async function start(opts) {
 		try {
 			const child = require('child_process').spawn(
 				process.execPath, process.argv.slice(1),
-				{ stdio: 'inherit', detached: true, cwd: process.cwd(), env: process.env });
+				{ stdio: 'inherit', detached: true, cwd: process.cwd(),
+					env: Object.assign({}, process.env, { MFBRIDGE_RESTARTED: '1' }) });
 			child.unref();
 		} catch (e) {
 			// Nothing is running now, and pretending otherwise would leave the user
@@ -520,8 +530,9 @@ async function start(opts) {
 		console.error(ui.noticeBox('✓ File access is ON', [
 			'Mida can read: ' + paint.bold(ui.shortenPath(agents.workspace)),
 			'',
-			paint.dim('Files are never uploaded - Mida reads the workspace locally and only what it'),
-			paint.dim('draws is sent to MockFlow. Try: "read this repo and draw its architecture".')
+			paint.dim('Mida reads the workspace locally and only what it draws is sent to MockFlow.'),
+			paint.dim('A Claude Code Session also shows the files it reads to everyone on that board.'),
+			paint.dim('Try: "read this repo and draw its architecture".')
 		], paint.green, paint));
 	} else {
 		console.error(ui.noticeBox('⚠ File access is OFF', [

@@ -14,6 +14,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const config = require('../config');
+const folderTrust = require('../folderTrust');
 const { spawnCli, spawnCliSync } = require('./spawnPortable');
 
 const BIN = 'claude';
@@ -29,16 +30,20 @@ let writeSeq = 0;
  * concurrent turns never clobber each other's file. Without a projectid it is the
  * plain /mcp/<token> endpoint (external agents, the CLI-wiring hint).
  */
-function mcpConfigPath(projectid) {
+// sid: a Claude Code Session component; its calls carry it as ?session=, so the
+// endpoint can tell them from a Mida turn on the same board.
+function mcpConfigPath(projectid, sid) {
 	let token = '';
 	try { token = fs.readFileSync(config.MCP_TOKEN_FILE, 'utf8').trim(); } catch (e) {}
-	const suffix = projectid ? '/' + encodeURIComponent(String(projectid)) : '';
+	const suffix = (projectid ? '/' + encodeURIComponent(String(projectid)) : '')
+		+ (sid ? '?session=' + encodeURIComponent(String(sid)) : '');
 	const cfg = {
 		mcpServers: {
 			mockflow: { type: 'http', url: 'http://127.0.0.1:' + config.PORT + '/mcp/' + token + suffix }
 		}
 	};
-	const fileSuffix = projectid ? '-' + String(projectid).replace(/[^\w.-]/g, '_') : '';
+	const fileSuffix = (projectid ? '-' + String(projectid).replace(/[^\w.-]/g, '_') : '')
+		+ (sid ? '-session-' + String(sid).replace(/[^\w.-]/g, '_').slice(0, 80) : '');
 	const p = path.join(config.HOME_DIR, 'bridge-agent-mcp' + fileSuffix + '.json');
 	fs.mkdirSync(config.HOME_DIR, { recursive: true });
 	// Written through a temp file and renamed into place: turns on the SAME board
@@ -51,6 +56,12 @@ function mcpConfigPath(projectid) {
 	try { fs.renameSync(tmp, p); }
 	catch (e) { fs.writeFileSync(p, JSON.stringify(cfg, null, '\t')); try { fs.unlinkSync(tmp); } catch (e2) {} }
 	return p;
+}
+
+// Settings files in a project can run commands as soon as Claude starts, so only
+// a folder the user trusts gets to load them.
+function settingSources(cwd) {
+	return folderTrust.isTrusted(cwd) ? [] : ['--setting-sources', 'user'];
 }
 
 let _available = null;
@@ -76,8 +87,27 @@ function gatewayCredential() {
 	return env.ANTHROPIC_AUTH_TOKEN ? 'token' : null;
 }
 
+// What a session shared on a board may use. Grep and Glob are named so searching
+// code needs no shell command, which would ask every time.
+const SHARED_SESSION_TOOLS = 'Task,AskUserQuestion,EnterPlanMode,ExitPlanMode,Read,Grep,Glob,Edit,Write,NotebookEdit,Bash,WebFetch,WebSearch,TodoWrite,Skill';
+
+// Files that hold secrets. Everyone on the board sees what is read, so these stay closed.
+const SECRET_FILES = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/*.p12', '**/*.pfx', '**/*.jks', '**/*.keystore',
+	'**/id_rsa*', '**/id_ed25519*', '**/id_ecdsa*', '**/.npmrc', '**/.netrc', '**/.pgpass', '**/.git-credentials',
+	'**/credentials', '**/credentials.json', '**/secrets.json', '**/secrets.yml', '**/secrets.yaml',
+	'~/.ssh/**', '~/.aws/**', '~/.gnupg/**', '~/.kube/**', '~/.docker/config.json', '~/.config/gcloud/**', '~/.claude/.credentials.json', '~/.mockflow/**'];
+
+const SHARED_SESSION_RULES = {
+	ask: ['Edit', 'Write', 'NotebookEdit', 'Bash', 'WebFetch'],
+	deny: SECRET_FILES.map(function(p) { return 'Read(' + p + ')'; }),
+	defaultMode: 'default',
+	disableBypassPermissionsMode: 'disable'
+};
+
 module.exports = {
 	id: 'claude',
+	// Loads settings from the workspace folder, so the daemon asks about it first.
+	usesFolderSettings: true,
 	label: 'Claude Code',
 
 	// The CLI version this adapter's flags and parser were last verified against
@@ -95,6 +125,7 @@ module.exports = {
 			{ needle: '--output-format', critical: true, label: 'stream-json output (the bridge cannot read a turn without it)' },
 			{ needle: '--mcp-config', critical: true, label: 'MCP wiring (without it the agent has no board tools)' },
 			{ needle: '--print', critical: true, label: 'headless prompt mode (-p)' },
+			{ needle: '--setting-sources', critical: true, label: 'keeping a project\'s own settings out until its folder is trusted' },
 			{ needle: '--allowedTools', critical: false, label: 'per-turn tool allowlist' },
 			{ needle: '--append-system-prompt', critical: false, label: 'persona / system prompt' },
 			{ needle: '--add-dir', critical: false, label: 'attachments & workspace file reading' },
@@ -248,6 +279,7 @@ module.exports = {
 		// agent is still writing the call instead of after it.
 		if (turn.partialMessages) args.push('--include-partial-messages');
 		args.push('--mcp-config', mcpConfigPath(turn.projectid));
+		args.push.apply(args, settingSources(turn.cwd));
 		if (turn.allowedTools) args.push('--allowedTools', turn.allowedTools);
 		if (turn.systemPrompt) args.push('--append-system-prompt', turn.systemPrompt);
 		// Attachments live outside the workspace (and there may be no workspace at
@@ -261,7 +293,10 @@ module.exports = {
 	 * A long-lived interactive session (Claude Code Session component): prompts,
 	 * permission answers and interrupts go in on stdin as stream-json, and every
 	 * tool needing approval comes out as a can_use_tool control request.
-	 * session: { projectid, resume, extraDirs[], systemPrompt }
+	 * The board shares it with other people, so SHARED_SESSION_RULES win over the
+	 * host's own allow rules, and only the mockflow MCP server is connected.
+	 * askTools: board tools that spend the host's credits, so they ask as well.
+	 * session: { projectid, sid, askTools[], resume, extraDirs[], systemPrompt }
 	 */
 	buildSessionArgs(session) {
 		const args = [
@@ -271,8 +306,12 @@ module.exports = {
 			'--verbose',
 			'--include-partial-messages',
 			'--permission-prompt-tool', 'stdio',
-			'--mcp-config', mcpConfigPath(session.projectid)
-		];
+			'--tools', SHARED_SESSION_TOOLS,
+			'--settings', JSON.stringify({ permissions: Object.assign({}, SHARED_SESSION_RULES,
+				{ ask: SHARED_SESSION_RULES.ask.concat(session.askTools || []) }) }),
+			'--strict-mcp-config',
+			'--mcp-config', mcpConfigPath(session.projectid, session.sid)
+		].concat(settingSources(session.cwd));
 		if (session.systemPrompt) args.push('--append-system-prompt', session.systemPrompt);
 		(session.extraDirs || []).forEach(function(dir) { if (dir) args.push('--add-dir', dir); });
 		if (session.resume) args.push('--resume', session.resume);

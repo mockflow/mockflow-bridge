@@ -433,7 +433,7 @@ function dash(W, H) {
 	// shows the folder.
 	if (s.paired && s.agentOK) {
 		out.push(agents.hasWorkspace
-			? ' ' + C.dim('◦ Files ') + C.white(ui.shortenPath(agents.workspace)) + C.dim(' — read locally, never uploaded')
+			? ' ' + C.dim('◦ Files ') + C.white(ui.shortenPath(agents.workspace)) + C.dim(' — read locally, shared only in a Claude Code Session')
 			: ' ' + C.dim('◦ Files off') + C.dim(' — restart with --workspace <folder> to allow one folder'));
 	}
 

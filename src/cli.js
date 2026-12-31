@@ -46,7 +46,7 @@ function help() {
 	line('mockflow-bridge bridgeai model [id]', 'pick / set the model for the active provider');
 	console.log('');
 	console.log(paint.bold('Reset commands:'));
-	line('mockflow-bridge reset', 'forget agent choice, attachments, catalog cache, debug dumps');
+	line('mockflow-bridge reset', 'forget agent choice, trusted folders, attachments, catalog cache, debug dumps');
 	line('mockflow-bridge reset --all', 'the above plus MCP token and paired boards');
 	line('mockflow-bridge reset --yes', 'skip the confirmation prompt');
 	console.log('');
@@ -368,6 +368,7 @@ async function switchRunningBridge(id) {
 // agent's saved MCP config, and the board tokens are live pairings.
 const RESET_ITEMS = [
 	{ path: config.AGENT_FILE, label: 'saved agent choice' },
+	{ path: config.TRUSTED_FOLDERS_FILE, label: 'trusted folders' },
 	{ path: config.CATALOG_CACHE_FILE, label: 'cached tool catalog' },
 	{ path: config.DEBUG_DIR, label: 'debug dumps', dir: true },
 	{ path: config.ATTACHMENTS_DIR, label: 'chat attachments', dir: true },

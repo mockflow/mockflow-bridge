@@ -326,6 +326,24 @@ const BRIDGE_TOOLS = [
 	}
 ];
 
+// Claude Code Session only. The host approves the call in the session's own card
+// before it reaches the bridge, so nothing is asked in Mida and nothing is
+// composed before the answer is known.
+const SESSION_IMAGES_TOOL = {
+	name: 'use_ai_images',
+	description: 'Ask the host for AI-generated pictures in ONE component you are about to draw. Call it only when someone asked for pictures, photos or images, and BEFORE you compose the component: the answer says how that component takes its pictures. They cost the host AI credits, so the host approves the call first. If it is declined, draw the component without pictures. Not for a request that is only a picture; that is render_image.',
+	inputSchema: {
+		type: 'object',
+		properties: {
+			tool: { type: 'string', description: 'The render_* tool you are about to call.' },
+			pictures: { type: 'string', description: 'One short sentence for the host saying which pictures, e.g. "Six product photos in the shop prototype".' }
+		},
+		required: ['tool', 'pictures']
+	}
+};
+// These end the turn at a card in Mida, which nobody in a session is looking at.
+const NOT_IN_SESSION = ['declare_render', 'plan_board'];
+
 // A capture-only tool's arguments as agents actually send them: a plan nested under
 // "plan"/"artifact", the opt-out as files:{none:true} or none:"true", a lone drawing
 // file under any name. Normalized to the documented shape before anything is kept.
@@ -423,6 +441,10 @@ class McpEndpoint {
 			case 'ping':
 				return {};
 			case 'tools/list': {
+				if (ctx && ctx.session) {
+					return { tools: this._toolDefsForTurn(ctx).concat(BRIDGE_TOOLS, [SESSION_IMAGES_TOOL])
+						.filter(function(t) { return NOT_IN_SESSION.indexOf(t.name) === -1; }) };
+				}
 				const declaring = typeof this.hub.getTurnPhase === 'function'
 					&& this.hub.getTurnPhase((ctx && ctx.boardId) || null) === 'declare';
 				const self5 = this;
@@ -570,9 +592,11 @@ class McpEndpoint {
 		// Decide-then-draw: in the declare step the agent gets NO render tools, so
 		// it cannot compose anything. That is what makes the imagery question
 		// answerable before the work is done rather than after it.
-		if (typeof this.hub.getTurnPhase === 'function' && this.hub.getTurnPhase(board) === 'declare') return [];
-		const on = this.hub.getImageChoice(board) === true;
-		const modify = (typeof this.hub.getTurnMode === 'function')
+		// A session has no Mida turn: whatever one left on this board is not its own.
+		const session = !!(ctx && ctx.session);
+		if (!session && typeof this.hub.getTurnPhase === 'function' && this.hub.getTurnPhase(board) === 'declare') return [];
+		const on = !session && this.hub.getImageChoice(board) === true;
+		const modify = !session && (typeof this.hub.getTurnMode === 'function')
 			&& this.hub.getTurnMode(board) === 'modify';
 		const self = this;
 		// { bridge: true }: the catalog keeps back tools that only a connected editor tab
@@ -623,6 +647,10 @@ class McpEndpoint {
 		// an unscoped connection, and an explicit args.projectid still wins where a
 		// tool documents one.
 		const board = (ctx && ctx.boardId) || null;
+		const session = (ctx && ctx.session) || null;
+		if (session && NOT_IN_SESSION.indexOf(name) !== -1)
+			return this._err(name + ' is not available in a Claude Code Session. Call the render tools directly, one per component.');
+		if (session && name === SESSION_IMAGES_TOOL.name) return this._sessionImages(session, args);
 
 		// Ground truth for the turn's verdict: this call REACHED the bridge,
 		// whatever the agent's own output stream says about it. Counted before
@@ -1201,7 +1229,8 @@ class McpEndpoint {
 			// is not usable by the other (a prototype's HTML wires screens together with
 			// script a wireframe has no way to run), so it has to compose the right
 			// thing rather than have its work redirected.
-			const heldR = election.hold(this.registry, name, this._userWords(board));
+			// In a session the words on record belong to some earlier Mida turn.
+			const heldR = election.hold(this.registry, name, session ? '' : this._userWords(board));
 			if (heldR.held) {
 				this.log('[render] refused ' + name + ': the user\'s own words do not ask for it - '
 					+ heldR.tool + ' instead (' + heldR.source + ' rule)');
@@ -1215,14 +1244,16 @@ class McpEndpoint {
 			// Image slots: this component can carry AI-generated imagery, which only
 			// MockFlow can produce (and which spends the user's credits), so the user
 			// is asked first. The question does NOT block this call - see _imageGate.
-			const gate = this._imageGate(board, entry, name, args);
+			if (session && entry.mediaComponent && !session.media.delete(name))
+				return this._err('The host has not approved this, so nothing was generated. Do not try again unless they ask.');
+			const gate = session ? null : this._imageGate(board, entry, name, args);
 			if (gate) return this._ok(gate);
 			// Inside a confirmed plan this is the item's OWN answer, not the board's:
 			// the plan card asks per image-capable row, so a batch can hold both a
 			// component the user wants pictures in and one they do not. The tab empties
 			// any slot that arrives without agreement, which makes this the enforcement
 			// point rather than the prompt.
-			const withImages = !!(entry.imageSlots && this._imagesForDraw(board, name));
+			const withImages = !!(entry.imageSlots && (session ? session.images.has(name) : this._imagesForDraw(board, name)));
 
 			return await this._draw(board, entry, name, args, withImages);
 		} catch (err) {
@@ -1233,6 +1264,18 @@ class McpEndpoint {
 				+ (staged ? ' Every file sent so far is still staged (' + staged.sent.join(', ') + '): call ' + name
 					+ ' again WITHOUT "merge" to ship the whole bundle - resend only files you want to change.' : ''));
 		}
+	}
+
+	/** The host approved pictures for a session: hand back how this component takes them. */
+	_sessionImages(session, args) {
+		const entry = this._entry(String(args.tool || ''));
+		if (!entry || !entry.imageSlots)
+			return this._err('"' + args.tool + '" cannot carry AI images. Draw it without them.');
+		if (!session.images.has(entry.mcpToolName)) return this._err('The host has not approved AI images. Draw it without them.');
+		return this._ok('Approved. Compose it with pictures now and call ' + entry.mcpToolName + ' once. These rules replace '
+			+ 'any "no imagery" rule in its description:\n\n' + (entry.imagesOnGuidance || '')
+			+ (entry.imageSlotInstruction ? '\n\n' + entry.imageSlotInstruction : '')
+			+ '\n\nThe pictures are generated in the host\'s browser after your call, so never wait for one.');
 	}
 
 	/**

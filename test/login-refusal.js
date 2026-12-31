@@ -230,9 +230,10 @@ const LANES = ['chat', 'component', 'images', 'plan', 'session'];
 		const boom = function () { resolve(false); };
 		process.once('uncaughtException', boom);
 		sessions.handle({ id: 'z', projectid: 'z' }, { op: 'open', sid: 'z' }, function () {});
-		sessions.sessions.get('z').proc.once('exit', function () {
-			for (let i = 0; i < 20; i++) sessions.prompt('z', { text: 'x'.repeat(100000) }, function () {});
-			const s = sessions.sessions.get('z');
+		const key = sessions._key({ projectid: 'z' }, 'z');
+		sessions.sessions.get(key).proc.once('exit', function () {
+			for (let i = 0; i < 20; i++) sessions.prompt(key, 'z', { text: 'x'.repeat(100000) }, function () {});
+			const s = sessions.sessions.get(key);
 			if (s) s.proc.stdin.emit('error', new Error('write EPIPE'));
 			setTimeout(function () { process.removeListener('uncaughtException', boom); resolve(true); }, 200);
 		});

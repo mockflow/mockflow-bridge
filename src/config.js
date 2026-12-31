@@ -74,6 +74,8 @@ module.exports = {
 	MCP_TOKEN_FILE: path.join(HOME_DIR, 'bridge-mcp-token'),
 	// Which local agent CLI the user picked when several are installed.
 	AGENT_FILE: path.join(HOME_DIR, 'bridge-agent'),
+	// Workspace folders whose own Claude Code settings may load (folderTrust.js).
+	TRUSTED_FOLDERS_FILE: path.join(HOME_DIR, 'bridge-trusted-folders.json'),
 	// Session-scoped chat attachments, one folder per board (agentManager.js).
 	ATTACHMENTS_DIR: path.join(HOME_DIR, 'attachments'),
 	// Empty folder a turn runs in when it may not read files. It must stay private

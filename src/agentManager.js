@@ -1203,7 +1203,7 @@ class AgentManager {
 			systemPrompt += ' You currently have no access to the user\'s files (no workspace is set). '
 				+ 'If they ask you to read their local files, code, repo, docs or transcripts, briefly tell '
 				+ 'them to restart the bridge with --workspace <path> to enable it, and reassure them their '
-				+ 'files are never uploaded: only what you draw is sent to MockFlow, and the reading and '
+				+ 'files are not uploaded in this chat: only what you draw is sent to MockFlow, and the reading and '
 				+ 'thinking happen on their own machine.';
 		} else if (!utilityTurn && this._workspaceEnabled(tab)) {
 			// The turn already RUNS in the workspace, but nothing said so: without this
